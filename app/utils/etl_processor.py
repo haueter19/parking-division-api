@@ -445,6 +445,19 @@ class DataLoader:
         if not loader_method:
             raise ValueError(f"No loader method for data source type: {self.data_source_type}")
         return loader_method(file_path, file_id)
+
+    def _normalize_delay(self, s: str):
+        if pd.isna(s):
+            return s
+        parts = str(s).strip().split()
+        days = 0
+        if len(parts) > 1:                      # e.g. "2 days 12:10:00"
+            days = int(parts[0])
+            hhmmss = parts[-1]
+        else:
+            hhmmss = parts[0]
+        h, m, sec = (int(x) for x in hhmmss.split(":"))
+        return f"{days * 24 + h:02d}:{m:02d}:{sec:02d}"
     
 
     def load_windcave_csv(self, file_path: str, file_id: int) -> int:
@@ -624,7 +637,7 @@ class DataLoader:
         df.rename(columns=({'card_#':'card_number'}), inplace=True)
 
         # --- Add metadata columns ---
-        df.loc[df['transaction_type'] == 'Remote/PBC', 'convenience_fee'] = convenience_fee
+        #df.loc[df['transaction_type'] == 'Remote/PBC', 'convenience_fee'] = convenience_fee # Removed 11/18/26 because convenience_fee is now a column that comes in from IPS
         df["source_file_id"] = file_id
         df["processed_to_final"] = False
 
@@ -664,8 +677,10 @@ class DataLoader:
         for col in df.select_dtypes(include=['object']).columns:
             df[col] = df[col].apply(lambda x: x.strip() if isinstance(x, str) else x)
 
+        # --- Convert Meter Reporting Delay days to hours
+        df["meter_reporting_delay"] = df["meter_reporting_delay"].apply(self._normalize_delay)
         
-        # --- Bulk inser using Pandas to_sql ---
+        # --- Bulk insert using Pandas to_sql ---
         try:
             df.to_sql(name='ips_staging', schema='app', con=self.db.bind, if_exists='append', index=False, method=None, chunksize=1000)
         

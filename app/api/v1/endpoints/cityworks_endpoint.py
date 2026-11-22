@@ -77,6 +77,7 @@ async def get_work_orders(
             wo.WorkOrderId, wo.WorkOrderSid, wo.Description, wo.Status, wo.Supervisor, wo.RequestedBy, wo.InitiatedBy, wo.InitiateDate, wo.SubmitTo, wo.DateSubmitTo, wo.DateSubmitToOpen, wo.WorkCompletedBy, 
             wo.Location, wo.WoAddress, wo.ProjStartDate, wo.ProjFinishDate, wo.ActualStartDate, wo.ActualFinishDate, wo.Cancel, wo.WoXCoordinate x_coord, wo.WOYCOORDINATE y_coord, 
             wo.SupervisorSid, wo.RequestedBySid, wo.InitiatedBySid, wo.SubmitToSid, wo.SubmitToOpenBySid, wo.WorkCompletedBySid,
+            pa.WorkOrderId ParentWorkOrderId,
             CASE
                 WHEN pa.Description IS NULL AND wo.WOTemplateId = '1586' THEN 'Portable CC Reader Move'
                 WHEN pa.Description IS NULL AND wo.WOTemplateId = '217' THEN 'No parent'
@@ -115,7 +116,7 @@ async def get_work_orders(
                 "submit_to": row.SubmitTo,
                 "initiate_date": row.InitiateDate.isoformat() if row.InitiateDate else None,
                 "actual_start_date": row.ActualStartDate.isoformat() if row.ActualStartDate else None,
-                "parent_template": row.ParentTemplateDescription,
+                "parent_template": f"{row.ParentWorkOrderId} - {row.ParentTemplateDescription}",
                 "parent_start_date": row.ParentStartDate.isoformat() if row.ParentStartDate else None,
                 "parent_end_date": row.ParentFinishDate.isoformat() if row.ParentFinishDate else None,
                 "requested_by": row.RequestedBy

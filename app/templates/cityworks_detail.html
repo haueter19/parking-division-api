@@ -1534,7 +1534,7 @@
                             <div>
                                 <div class="space-asset-title">${asset.SpaceName || asset.EntityUid || 'Unknown Asset'}</div>
                                 <div class="space-asset-type">${asset.EntityType}</div>
-                                ${asset.EntityUid ? `<a class="asset-history-link" href="/cityworks/assets/history?uid=${encodeURIComponent(asset.EntityUid)}">View work order history →</a>` : ''}
+                                ${asset.EntityUid ? `<a class="asset-history-link" href="/cityworks/assets/history?asset=${encodeURIComponent(asset.EntityUid)}">View work order history →</a>` : ''}
                             </div>
                             ${badge}
                         </div>

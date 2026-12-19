@@ -204,7 +204,7 @@ async def cityworks_detail_page(request: Request):
 
 @app.get("/cityworks/assets/history", response_class=HTMLResponse)
 async def cityworks_asset_history_page(request: Request):
-    """Work order history for one or more assets (?uid=...)"""
+    """Work order history for one or more assets (?asset=EntityUid or SpaceName)"""
     return templates.TemplateResponse(name="cityworks_asset_history.html", context={"request": request})
 
 

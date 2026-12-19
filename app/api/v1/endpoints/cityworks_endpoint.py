@@ -170,49 +170,100 @@ async def get_work_order_detail(
 
 @router.get("/assets/history")
 async def get_asset_work_order_history(
-    entity_uid: List[str] = Query(..., description="One or more EntityUids (repeat the param or comma-separate)"),
+    asset: List[str] = Query(..., description="One or more EntityUids or SpaceNames (repeat the param or comma-separate)"),
     db: Session = Depends(get_db),
     current_user: UserProxy = Depends(require_role([UserRole.CITYWORKS, UserRole.MANAGER, UserRole.ADMIN]))
 ):
     """
-    Return the work order history for one or more assets (by EntityUid).
+    Return the work order history for one or more assets.
+
+    Each search term is matched against WorkOrderEntity.EntityUid directly, and against
+    dw.SpaceLookup.SpaceName (SourceLayer = EntityType, AssetId = EntityUid). The lookup
+    is maintained by hand and can lag, so the direct EntityUid match always applies.
 
     FinalCloseDate is the date the work was actually finished:
     - 'No Parking Sign Check' work orders → ProjFinishDate (the sign's end date)
     - Sign / hood work orders (and anything else) → ActualFinishDate
-    """
-    uids = sorted({u.strip() for raw in entity_uid for u in raw.split(',') if u.strip()})
-    if not uids:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one entity_uid is required")
-    if len(uids) > 100:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At most 100 entity_uids per request")
 
+    HasGis is 1 when the work order has a child Update GIS (template 217) work order.
+    """
+    terms = sorted({t.strip() for raw in asset for t in raw.split(',') if t.strip()})
+    if not terms:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one asset is required")
+    if len(terms) > 100:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At most 100 assets per request")
+
+    # COLLATE DATABASE_DEFAULT guards against collation conflicts between dw (PUReporting) and CITYWORKS
     query = text("""
+        WITH matched AS (
+            SELECT woe.WorkOrderSid, woe.EntityUid, woe.EntityType
+            FROM CITYWORKS.azteca.WORKORDERENTITY woe
+            WHERE woe.EntityUid IN :terms
+            UNION
+            SELECT woe.WorkOrderSid, woe.EntityUid, woe.EntityType
+            FROM dw.SpaceLookup sl
+            INNER JOIN CITYWORKS.azteca.WORKORDERENTITY woe
+                ON (woe.EntityUid COLLATE DATABASE_DEFAULT = sl.AssetId COLLATE DATABASE_DEFAULT
+                    AND woe.EntityType COLLATE DATABASE_DEFAULT = sl.SourceLayer COLLATE DATABASE_DEFAULT)
+            WHERE sl.SpaceName IN :terms
+        )
         SELECT
-            woe.EntityUid, woe.EntityType,
+            m.EntityUid, m.EntityType, sp.SpaceName,
             wo.WorkOrderId, wo.Description, wo.Status,
             wo.InitiateDate, wo.DateSubmitTo, wo.ProjStartDate, wo.ProjFinishDate,
             wo.ActualFinishDate, wo.DateWoClosed, wo.InitiatedBy, wo.WorkCompletedBy,
             CASE
                 WHEN wo.Description = 'No Parking Sign Check' THEN wo.ProjFinishDate
                 ELSE wo.ActualFinishDate  -- sign / hood work orders
-            END AS FinalCloseDate
-        FROM CITYWORKS.azteca.WORKORDERENTITY woe
-        INNER JOIN CITYWORKS.azteca.WorkOrder wo ON (woe.WorkOrderSid = wo.WorkOrderSid)
-        WHERE
-            wo.DomainID = 3
-            AND woe.EntityUid IN :uids
+            END AS FinalCloseDate,
+            par.ParentId, par.ParentType, par.ParentDescription,
+            CASE WHEN EXISTS (
+                SELECT 1
+                FROM CITYWORKS.azteca.ActivityLink cl
+                INNER JOIN CITYWORKS.azteca.WorkOrder ch ON (cl.DestActivityId = ch.WorkOrderId)
+                WHERE cl.SourceActivityId = wo.WorkOrderId
+                  AND cl.SourceActivityType = 'WorkOrder'
+                  AND cl.DestActivityType = 'WorkOrder'
+                  AND cl.LinkType = 'Parent'
+                  AND ch.WOTemplateId = '217'
+            ) THEN 1 ELSE 0 END AS HasGis
+        FROM matched m
+        INNER JOIN CITYWORKS.azteca.WorkOrder wo ON (m.WorkOrderSid = wo.WorkOrderSid)
+        OUTER APPLY (
+            SELECT TOP 1 s.SpaceName
+            FROM dw.SpaceLookup s
+            WHERE s.AssetId COLLATE DATABASE_DEFAULT = m.EntityUid COLLATE DATABASE_DEFAULT
+              AND s.SourceLayer COLLATE DATABASE_DEFAULT = m.EntityType COLLATE DATABASE_DEFAULT
+            ORDER BY s.RefreshedAt DESC
+        ) sp
+        OUTER APPLY (
+            SELECT TOP 1
+                al.SourceActivityId AS ParentId,
+                al.SourceActivityType AS ParentType,
+                pa.Description AS ParentDescription
+            FROM CITYWORKS.azteca.ActivityLink al
+            LEFT JOIN CITYWORKS.azteca.WorkOrder pa
+                ON (al.SourceActivityType = 'WorkOrder' AND al.SourceActivityId = pa.WorkOrderId)
+            WHERE al.DestActivityId = wo.WorkOrderId
+              AND al.DestActivityType = 'WorkOrder'
+              AND al.LinkType = 'Parent'
+            ORDER BY CASE WHEN al.SourceActivityType = 'WorkOrder' THEN 0 ELSE 1 END
+        ) par
+        WHERE wo.DomainID = 3
         ORDER BY FinalCloseDate DESC, wo.WorkOrderId DESC
-    """).bindparams(bindparam("uids", expanding=True))
+    """).bindparams(bindparam("terms", expanding=True))
+
+    refreshed_sql = text("SELECT MAX(RefreshedAt) AS RefreshedAt FROM dw.SpaceLookup")
 
     def iso(d):
         return d.isoformat() if d else None
 
     try:
-        rows = db.execute(query, {"uids": uids}).fetchall()
+        rows = db.execute(query, {"terms": terms}).fetchall()
         history = [{
             "entity_uid": row.EntityUid,
             "entity_type": row.EntityType,
+            "space_name": row.SpaceName,
             "work_order_id": row.WorkOrderId,
             "description": row.Description,
             "status": row.Status,
@@ -225,9 +276,25 @@ async def get_asset_work_order_history(
             "initiated_by": row.InitiatedBy,
             "work_completed_by": row.WorkCompletedBy,
             "final_close_date": iso(row.FinalCloseDate),
+            "parent_id": str(row.ParentId) if row.ParentId is not None else None,
+            "parent_type": row.ParentType,
+            "parent_description": row.ParentDescription,
+            "has_gis": bool(row.HasGis),
         } for row in rows]
 
-        return {"entity_uids": uids, "work_orders": history, "count": len(history)}
+        # Report search terms that matched nothing (e.g. a SpaceName missing from the lookup)
+        found = {str(v).strip().lower() for h in history for v in (h["entity_uid"], h["space_name"]) if v}
+        unmatched = [t for t in terms if t.lower() not in found]
+
+        refreshed = db.execute(refreshed_sql).scalar()
+
+        return {
+            "search_terms": terms,
+            "unmatched_terms": unmatched,
+            "space_lookup_refreshed_at": iso(refreshed),
+            "work_orders": history,
+            "count": len(history),
+        }
 
     except Exception as e:
         raise HTTPException(

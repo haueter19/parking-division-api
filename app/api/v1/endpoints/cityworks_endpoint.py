@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from typing import Optional, List
 from datetime import datetime
 from pydantic import BaseModel
@@ -166,6 +166,74 @@ async def get_work_order_detail(
             detail=f"Error fetching work order details: {str(e)}"
         )
 
+
+
+@router.get("/assets/history")
+async def get_asset_work_order_history(
+    entity_uid: List[str] = Query(..., description="One or more EntityUids (repeat the param or comma-separate)"),
+    db: Session = Depends(get_db),
+    current_user: UserProxy = Depends(require_role([UserRole.CITYWORKS, UserRole.MANAGER, UserRole.ADMIN]))
+):
+    """
+    Return the work order history for one or more assets (by EntityUid).
+
+    FinalCloseDate is the date the work was actually finished:
+    - 'No Parking Sign Check' work orders → ProjFinishDate (the sign's end date)
+    - Sign / hood work orders (and anything else) → ActualFinishDate
+    """
+    uids = sorted({u.strip() for raw in entity_uid for u in raw.split(',') if u.strip()})
+    if not uids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one entity_uid is required")
+    if len(uids) > 100:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At most 100 entity_uids per request")
+
+    query = text("""
+        SELECT
+            woe.EntityUid, woe.EntityType,
+            wo.WorkOrderId, wo.Description, wo.Status,
+            wo.InitiateDate, wo.DateSubmitTo, wo.ProjStartDate, wo.ProjFinishDate,
+            wo.ActualFinishDate, wo.DateWoClosed, wo.InitiatedBy, wo.WorkCompletedBy,
+            CASE
+                WHEN wo.Description = 'No Parking Sign Check' THEN wo.ProjFinishDate
+                ELSE wo.ActualFinishDate  -- sign / hood work orders
+            END AS FinalCloseDate
+        FROM CITYWORKS.azteca.WORKORDERENTITY woe
+        INNER JOIN CITYWORKS.azteca.WorkOrder wo ON (woe.WorkOrderSid = wo.WorkOrderSid)
+        WHERE
+            wo.DomainID = 3
+            AND woe.EntityUid IN :uids
+        ORDER BY FinalCloseDate DESC, wo.WorkOrderId DESC
+    """).bindparams(bindparam("uids", expanding=True))
+
+    def iso(d):
+        return d.isoformat() if d else None
+
+    try:
+        rows = db.execute(query, {"uids": uids}).fetchall()
+        history = [{
+            "entity_uid": row.EntityUid,
+            "entity_type": row.EntityType,
+            "work_order_id": row.WorkOrderId,
+            "description": row.Description,
+            "status": row.Status,
+            "initiate_date": iso(row.InitiateDate),
+            "date_submit_to": iso(row.DateSubmitTo),
+            "proj_start_date": iso(row.ProjStartDate),
+            "proj_finish_date": iso(row.ProjFinishDate),
+            "actual_finish_date": iso(row.ActualFinishDate),
+            "date_wo_closed": iso(row.DateWoClosed),
+            "initiated_by": row.InitiatedBy,
+            "work_completed_by": row.WorkCompletedBy,
+            "final_close_date": iso(row.FinalCloseDate),
+        } for row in rows]
+
+        return {"entity_uids": uids, "work_orders": history, "count": len(history)}
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error fetching asset history: {str(e)}"
+        )
 
 
 @router.get("/stats")

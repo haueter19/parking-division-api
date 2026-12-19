@@ -638,6 +638,8 @@
 
         .space-asset-title { font-size: 1.1rem; font-weight: 600; color: #2d3748; }
         .space-asset-type { font-size: 0.8rem; color: #718096; margin-top: 2px; }
+        .asset-history-link { display: inline-block; font-size: 0.8rem; font-weight: 600; color: #667eea; text-decoration: none; margin-top: 4px; }
+        .asset-history-link:hover { text-decoration: underline; }
 
         /* Validation Badge */
         .validation-badge {
@@ -1532,6 +1534,7 @@
                             <div>
                                 <div class="space-asset-title">${asset.SpaceName || asset.EntityUid || 'Unknown Asset'}</div>
                                 <div class="space-asset-type">${asset.EntityType}</div>
+                                ${asset.EntityUid ? `<a class="asset-history-link" href="/cityworks/assets/history?uid=${encodeURIComponent(asset.EntityUid)}">View work order history →</a>` : ''}
                             </div>
                             ${badge}
                         </div>

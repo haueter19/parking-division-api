@@ -1,0 +1,321 @@
+{% extends "base.html" %}
+{% set current_section = "cityworks" %}
+
+{% block title %}Asset Work Order History – Parking Division{% endblock %}
+
+{% block head_extra %}
+<style>
+    .section-header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 20px; }
+    .section-header h1 { font-size: 1.5rem; color: #1e2a3a; font-weight: 700; }
+    .section-header a { font-size: 0.85rem; color: #2563eb; text-decoration: none; }
+    .section-header a:hover { text-decoration: underline; }
+
+    .card {
+        background: #fff;
+        border-radius: 10px;
+        padding: 20px 22px;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.07);
+        margin-bottom: 20px;
+    }
+
+    /* Asset picker */
+    .picker-label { font-size: 0.8rem; font-weight: 600; color: #4b5563; margin-bottom: 6px; display: block; }
+    .picker-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .picker-row input {
+        flex: 1 1 280px;
+        padding: 8px 12px;
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        font-size: 0.9rem;
+    }
+    .picker-row input:focus { outline: none; border-color: #d97706; box-shadow: 0 0 0 2px rgba(217,119,6,0.15); }
+    .btn {
+        border: none;
+        border-radius: 6px;
+        padding: 8px 16px;
+        font-size: 0.875rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .btn-primary { background: #d97706; color: #fff; }
+    .btn-primary:hover { background: #b45309; }
+    .btn-secondary { background: #f3f4f6; color: #374151; }
+    .btn-secondary:hover { background: #e5e7eb; }
+    .picker-hint { font-size: 0.75rem; color: #9ca3af; margin-top: 6px; }
+
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+    .chip {
+        display: inline-flex; align-items: center; gap: 6px;
+        background: #fef3c7; color: #92400e;
+        border-radius: 999px; padding: 4px 6px 4px 12px;
+        font-size: 0.8rem; font-weight: 600;
+    }
+    .chip button {
+        border: none; background: transparent; color: #92400e;
+        cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 4px;
+    }
+    .chip button:hover { color: #dc2626; }
+
+    /* Results table */
+    .results-meta { font-size: 0.85rem; color: #6b7280; margin-bottom: 10px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+    th {
+        background: #f9fafb; color: #374151; font-weight: 700;
+        cursor: pointer; user-select: none; position: sticky; top: 0;
+    }
+    th:hover { background: #f3f4f6; }
+    th .sort-ind { color: #d97706; margin-left: 4px; }
+    th.final-col, td.final-col { background: #fffbeb; }
+    tbody tr:hover td { background: #f9fafb; }
+    td a { color: #2563eb; text-decoration: none; font-weight: 600; }
+    td a:hover { text-decoration: underline; }
+    td.desc { white-space: normal; min-width: 180px; }
+
+    .status-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: #e5e7eb; color: #374151; }
+    .status-OPEN, .status-HOLD { background: #fee2e2; color: #b91c1c; }
+    .status-CLOSED, .status-COMPLETE, .status-FINALREV, .status-FINANCE { background: #d1fae5; color: #047857; }
+    .status-CANCEL { background: #f3f4f6; color: #6b7280; }
+
+    .loading { color: #9ca3af; font-size: 0.875rem; padding: 12px 0; }
+    .error   { color: #ef4444; font-size: 0.875rem; padding: 12px 0; }
+    .empty   { color: #6b7280; font-size: 0.875rem; padding: 12px 0; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="section-header">
+    <h1>Asset Work Order History</h1>
+    <a href="/cityworks/work-orders">← Work Orders</a>
+</div>
+
+<div class="card">
+    <label class="picker-label" for="uidInput">Asset Entity UID(s)</label>
+    <div class="picker-row">
+        <input type="text" id="uidInput" placeholder="Enter an EntityUid and press Enter (comma-separate to add several)" autocomplete="off">
+        <button class="btn btn-secondary" id="addBtn" type="button">Add</button>
+        <button class="btn btn-primary" id="searchBtn" type="button">Search</button>
+        <button class="btn btn-secondary" id="clearBtn" type="button">Clear</button>
+    </div>
+    <div class="picker-hint">Search by EntityUid for now. SpaceName search will come later.</div>
+    <div class="chips" id="chips"></div>
+</div>
+
+<div class="card" id="resultsCard" style="display:none;">
+    <div class="results-meta" id="resultsMeta"></div>
+    <div class="table-wrap">
+        <table>
+            <thead><tr id="headerRow"></tr></thead>
+            <tbody id="resultsBody"></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const token = localStorage.getItem('access_token');
+    const CW_WO_URL = 'https://cmms.cityofmadison.com/Cityworks/Workmanagement/WoGeneralEdit.aspx?WorkOrderId=';
+
+    // key, label, type ('date' | 'num' | 'text')
+    const COLUMNS = [
+        { key: 'final_close_date',   label: 'Final Close Date',   type: 'date', cls: 'final-col' },
+        { key: 'work_order_id',      label: 'WorkOrderId',        type: 'num'  },
+        { key: 'entity_uid',         label: 'EntityUid',          type: 'text' },
+        { key: 'description',        label: 'Description',        type: 'text', cls: 'desc' },
+        { key: 'status',             label: 'Status',             type: 'text' },
+        { key: 'initiate_date',      label: 'InitiateDate',       type: 'date' },
+        { key: 'date_submit_to',     label: 'DateSubmitTo',       type: 'date' },
+        { key: 'proj_start_date',    label: 'ProjStartDate',      type: 'date' },
+        { key: 'proj_finish_date',   label: 'ProjFinishDate',     type: 'date' },
+        { key: 'actual_finish_date', label: 'ActualFinishDate',   type: 'date' },
+        { key: 'date_wo_closed',     label: 'DateWoClosed',       type: 'date' },
+        { key: 'initiated_by',       label: 'InitiatedBy',        type: 'text' },
+        { key: 'work_completed_by',  label: 'WorkCompletedBy',    type: 'text' },
+    ];
+
+    let uids = [];
+    let rows = [];
+    let sortKey = 'final_close_date';
+    let sortDir = 'desc';
+
+    // ── Helpers ──────────────────────────────────────────────────
+    function esc(v) {
+        return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function formatDate(iso) {
+        if (!iso) return '--';
+        const d = new Date(iso);
+        if (isNaN(d)) return esc(iso);
+        return d.toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+
+    function parseUids(text) {
+        return text.split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+    }
+
+    // ── Asset list (chips) ───────────────────────────────────────
+    function addUids(list) {
+        list.forEach(u => { if (!uids.includes(u)) uids.push(u); });
+        renderChips();
+    }
+
+    function removeUid(u) {
+        uids = uids.filter(x => x !== u);
+        renderChips();
+    }
+
+    function renderChips() {
+        document.getElementById('chips').innerHTML = uids.map(u =>
+            `<span class="chip">${esc(u)}<button type="button" title="Remove" data-uid="${esc(u)}">×</button></span>`
+        ).join('');
+    }
+
+    function takeInput() {
+        const input = document.getElementById('uidInput');
+        const list = parseUids(input.value);
+        input.value = '';
+        addUids(list);
+        return list.length;
+    }
+
+    // ── Data ─────────────────────────────────────────────────────
+    async function search() {
+        takeInput();
+        const card = document.getElementById('resultsCard');
+        const meta = document.getElementById('resultsMeta');
+        const body = document.getElementById('resultsBody');
+
+        // Keep the URL shareable / bookmarkable
+        const url = new URL(window.location);
+        url.searchParams.delete('uid');
+        uids.forEach(u => url.searchParams.append('uid', u));
+        history.replaceState(null, '', url);
+
+        if (uids.length === 0) {
+            card.style.display = 'none';
+            return;
+        }
+
+        card.style.display = 'block';
+        meta.textContent = '';
+        renderHeader();
+        body.innerHTML = `<tr><td colspan="${COLUMNS.length}" class="loading">Loading work order history…</td></tr>`;
+
+        const qs = uids.map(u => 'entity_uid=' + encodeURIComponent(u)).join('&');
+        try {
+            const resp = await fetch(`/api/v1/cityworks/assets/history?${qs}`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (resp.status === 401) { localStorage.removeItem('access_token'); window.location.href = '/'; return; }
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                throw new Error(err.detail || `HTTP ${resp.status}`);
+            }
+            const data = await resp.json();
+            rows = data.work_orders || [];
+            meta.textContent = `${rows.length} work order${rows.length === 1 ? '' : 's'} for ${uids.length} asset${uids.length === 1 ? '' : 's'}`;
+            renderTable();
+        } catch (e) {
+            rows = [];
+            body.innerHTML = `<tr><td colspan="${COLUMNS.length}" class="error">Error loading history: ${esc(e.message)}</td></tr>`;
+        }
+    }
+
+    // ── Sorting / rendering ──────────────────────────────────────
+    function compare(a, b, col) {
+        let va = a[col.key], vb = b[col.key];
+        const aNull = va === null || va === undefined || va === '';
+        const bNull = vb === null || vb === undefined || vb === '';
+        if (aNull && bNull) return 0;
+        if (aNull) return 1;          // nulls always last
+        if (bNull) return -1;
+        let r;
+        if (col.type === 'date') r = new Date(va) - new Date(vb);
+        else if (col.type === 'num') r = Number(va) - Number(vb);
+        else r = String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: 'base' });
+        return sortDir === 'asc' ? r : -r;
+    }
+
+    function renderHeader() {
+        document.getElementById('headerRow').innerHTML = COLUMNS.map(c => {
+            const ind = c.key === sortKey ? `<span class="sort-ind">${sortDir === 'asc' ? '▲' : '▼'}</span>` : '';
+            return `<th data-key="${c.key}" class="${c.cls || ''}">${c.label}${ind}</th>`;
+        }).join('');
+    }
+
+    function renderCell(col, row) {
+        const v = row[col.key];
+        if (col.type === 'date') return formatDate(v);
+        if (col.key === 'work_order_id') {
+            return `<a href="${CW_WO_URL}${encodeURIComponent(v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
+        }
+        if (col.key === 'status') {
+            return v ? `<span class="status-pill status-${esc(String(v).toUpperCase())}">${esc(v)}</span>` : '--';
+        }
+        return v ? esc(v) : '--';
+    }
+
+    function renderTable() {
+        renderHeader();
+        const body = document.getElementById('resultsBody');
+        if (rows.length === 0) {
+            body.innerHTML = `<tr><td colspan="${COLUMNS.length}" class="empty">No work orders found for the selected asset(s).</td></tr>`;
+            return;
+        }
+        const col = COLUMNS.find(c => c.key === sortKey);
+        const sorted = [...rows].sort((a, b) => compare(a, b, col));
+        body.innerHTML = sorted.map(r =>
+            `<tr>${COLUMNS.map(c => `<td class="${c.cls || ''}">${renderCell(c, r)}</td>`).join('')}</tr>`
+        ).join('');
+    }
+
+    // ── Events ───────────────────────────────────────────────────
+    document.getElementById('headerRow').addEventListener('click', e => {
+        const th = e.target.closest('th');
+        if (!th) return;
+        const key = th.dataset.key;
+        if (key === sortKey) {
+            sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+            sortKey = key;
+            sortDir = COLUMNS.find(c => c.key === key).type === 'text' ? 'asc' : 'desc';
+        }
+        renderTable();
+    });
+
+    document.getElementById('chips').addEventListener('click', e => {
+        const btn = e.target.closest('button[data-uid]');
+        if (btn) removeUid(btn.dataset.uid);
+    });
+
+    document.getElementById('uidInput').addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            // Enter with text adds it; Enter on an empty box runs the search
+            if (!takeInput()) search();
+        }
+    });
+    document.getElementById('addBtn').addEventListener('click', takeInput);
+    document.getElementById('searchBtn').addEventListener('click', search);
+    document.getElementById('clearBtn').addEventListener('click', () => {
+        uids = []; rows = [];
+        renderChips();
+        search();
+    });
+
+    // ── Init from URL (?uid=A&uid=B or ?uid=A,B) ─────────────────
+    (function init() {
+        const params = new URLSearchParams(window.location.search);
+        const initial = params.getAll('uid').flatMap(parseUids);
+        if (initial.length) {
+            addUids(initial);
+            search();
+        } else {
+            document.getElementById('uidInput').focus();
+        }
+    })();
+</script>
+{% endblock %}

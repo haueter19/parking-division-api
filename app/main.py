@@ -202,6 +202,11 @@ async def cityworks_detail_page(request: Request):
     """Cityworks work order detail/processing"""
     return templates.TemplateResponse(name="cityworks_detail.html", context={"request": request})
 
+@app.get("/cityworks/assets/history", response_class=HTMLResponse)
+async def cityworks_asset_history_page(request: Request):
+    """Work order history for one or more assets (?uid=...)"""
+    return templates.TemplateResponse(name="cityworks_asset_history.html", context={"request": request})
+
 
 # ── Enforcement Section ──────────────────────────────────────────────────────
 

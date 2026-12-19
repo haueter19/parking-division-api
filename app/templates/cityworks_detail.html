@@ -312,6 +312,24 @@
             white-space: pre-wrap;
         }
 
+        /* ==================== Compliance Check ==================== */
+
+        .compliance-card { margin-bottom: 20px; }
+        .card-title-compliance { border-bottom-color: #805ad5; color: #553c9a; }
+        .compliance-count { font-size: 0.8rem; font-weight: 600; color: #718096; margin-left: 6px; }
+        .compliance-table-wrap { overflow-x: auto; }
+        .compliance-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; background: white; }
+        .compliance-table th, .compliance-table td { padding: 6px 10px; text-align: left; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+        .compliance-table th { background: #edf2f7; color: #4a5568; font-weight: 700; white-space: nowrap; }
+        .compliance-table td { color: #2d3748; }
+        .compliance-table tr.cc-current td { background: #faf5ff; font-weight: 600; }
+        .compliance-table td { white-space: nowrap; }
+        .compliance-table td.cc-wrap { white-space: normal; min-width: 160px; }
+        .compliance-table tr.cc-warn td { background: #fffaf0; }
+        .compliance-table td a { color: #667eea; text-decoration: none; font-weight: 600; }
+        .compliance-table td a:hover { text-decoration: underline; }
+        .cc-error { color: #c53030; font-size: 0.9rem; }
+
         /* ==================== Empty / Placeholder ==================== */
 
         .empty-text {
@@ -863,6 +881,12 @@
         <!-- Content (hidden until loaded) -->
         <div id="contentArea" style="display: none;">
 
+            <!-- ===== Compliance Check: Tree ===== -->
+            <div class="card compliance-card" id="complianceTreeCard">
+                <h3 class="card-title card-title-compliance">Compliance Check — Work Order Tree</h3>
+                <div id="complianceTree"><span class="empty-text">Running compliance check...</span></div>
+            </div>
+
             <!-- ===== 3-Column Info Row ===== -->
             <div class="info-cards-grid">
 
@@ -911,6 +935,12 @@
                     <div class="comments-box" id="detailComments">No comments available.</div>
                 </div>
 
+            </div>
+
+            <!-- ===== Compliance Check: Findings ===== -->
+            <div class="card compliance-card" id="complianceFindingsCard">
+                <h3 class="card-title card-title-compliance">Compliance Check — Findings <span class="compliance-count" id="complianceFindingsCount"></span></h3>
+                <div id="complianceFindings"><span class="empty-text">Running compliance check...</span></div>
             </div>
 
             <!-- ===== Space Processing Section ===== -->
@@ -1478,6 +1508,7 @@
             document.getElementById('loadingState').style.display = 'block';
             document.getElementById('contentArea').style.display = 'none';
             await loadWorkOrderDetails();
+            loadComplianceCheck();
         }
 
         function updateValidationSummary() {
@@ -1832,11 +1863,100 @@
             }
         }
 
+        // ==================== Compliance Check ====================
+
+        function ccEsc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        // Column order per section (matches check_work_order output). Any column not listed
+        // here is appended at the end; columns empty in every row of a section are hidden.
+        const CC_TREE_COLS = ['Category', 'Issue', 'ServiceRequestId', 'WorkOrderId', 'Description', 'Status',
+            'GisSource', 'Parents', 'InitiatedBy', 'Supervisor', 'ProjStartDate', 'ProjFinishDate',
+            'ActualFinishDate', 'AssetCount'];
+        const CC_FINDING_COLS = ['RuleId', 'Category', 'Issue', 'Detail', 'Fix', ...CC_TREE_COLS.filter(c => !['Category', 'Issue'].includes(c))];
+        const CC_WRAP_COLS = ['Issue', 'Description', 'Parents', 'Detail', 'Fix'];
+
+        function ccColumns(preferred, allColumns, rows) {
+            const extra = allColumns.filter(c => c !== 'RowType' && !preferred.includes(c));
+            return [...preferred, ...extra].filter(c =>
+                rows.some(r => r[c] !== null && r[c] !== undefined && r[c] !== '')
+            );
+        }
+
+        function ccCell(col, value) {
+            if (value === null || value === undefined || value === '') return '';
+            if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+            // Link work order IDs to their detail page in this app
+            if (col === 'WorkOrderId' && /^\d+$/.test(String(value))) {
+                return `<a href="/cityworks/work-orders/detail?id=${encodeURIComponent(value)}">${ccEsc(value)}</a>`;
+            }
+            // ISO datetimes → local
+            if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+                const d = new Date(value);
+                if (!isNaN(d)) return d.toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+            }
+            return ccEsc(value);
+        }
+
+        function ccTable(preferred, allColumns, rows, rowClassFn) {
+            const cols = ccColumns(preferred, allColumns, rows);
+            const cls = c => CC_WRAP_COLS.includes(c) ? 'cc-wrap' : '';
+            const head = cols.map(c => `<th>${ccEsc(c)}</th>`).join('');
+            const body = rows.map(r =>
+                `<tr class="${rowClassFn ? rowClassFn(r) : ''}">${cols.map(c => `<td class="${cls(c)}">${ccCell(c, r[c])}</td>`).join('')}</tr>`
+            ).join('');
+            return `<div class="compliance-table-wrap"><table class="compliance-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+        }
+
+        // Tree: highlight the work order on this page; tint nodes that have an Issue
+        function ccTreeRowClass(row) {
+            if (row.WorkOrderId !== null && String(row.WorkOrderId) === String(workOrderId)) return 'cc-current';
+            if (row.Issue) return 'cc-warn';
+            return '';
+        }
+
+        async function loadComplianceCheck() {
+            const treeEl = document.getElementById('complianceTree');
+            const findEl = document.getElementById('complianceFindings');
+            const countEl = document.getElementById('complianceFindingsCount');
+            treeEl.innerHTML = findEl.innerHTML = '<span class="empty-text">Running compliance check...</span>';
+            countEl.textContent = '';
+
+            try {
+                const response = await fetch(`/api/v1/cityworks/work-orders/${workOrderId}/compliance-check`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (!response.ok) {
+                    const err = await response.json().catch(() => ({}));
+                    throw new Error(err.detail || `HTTP ${response.status}`);
+                }
+                const data = await response.json();
+                const columns = data.columns || [];
+                const tree = data.tree || [];
+                const findings = data.findings || [];
+
+                treeEl.innerHTML = tree.length
+                    ? ccTable(CC_TREE_COLS, columns, tree, ccTreeRowClass)
+                    : '<span class="empty-text">No tree rows returned.</span>';
+
+                countEl.textContent = `(${findings.length})`;
+                findEl.innerHTML = findings.length
+                    ? ccTable(CC_FINDING_COLS, columns, findings)
+                    : '<span class="empty-text">No findings.</span>';
+            } catch (error) {
+                console.error('Error running compliance check:', error);
+                const msg = `<span class="cc-error">Compliance check unavailable: ${ccEsc(error.message)}</span>`;
+                treeEl.innerHTML = findEl.innerHTML = msg;
+            }
+        }
+
         // ==================== Initialize ====================
 
         document.addEventListener('DOMContentLoaded', () => {
             loadUserInfo();
             loadWorkOrderDetails();
+            loadComplianceCheck();
         });
     </script>
 {% endblock %}

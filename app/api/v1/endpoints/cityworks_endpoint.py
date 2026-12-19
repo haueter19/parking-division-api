@@ -4,6 +4,7 @@ from sqlalchemy import bindparam, text
 from typing import Optional, List
 from datetime import datetime
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 from cityworks import CityworksSession, CityworksConfig
 from cityworks.api.work_order import WorkOrderAPI
 from cityworks.gis import parking
@@ -166,6 +167,77 @@ async def get_work_order_detail(
             detail=f"Error fetching work order details: {str(e)}"
         )
 
+
+
+def _json_safe(value):
+    """Convert pandas/numpy/datetime values into plain JSON-friendly types."""
+    if value is None:
+        return None
+    try:
+        import pandas as pd
+        if pd.isna(value):          # NaN, NaT, None
+            return None
+    except (ImportError, TypeError, ValueError):
+        pass                        # pd.isna raises on list-like values; leave them as-is
+    if hasattr(value, 'isoformat'):
+        return value.isoformat()
+    if hasattr(value, 'item'):      # numpy scalar → Python scalar
+        return value.item()
+    return value
+
+
+@router.get("/work-orders/{work_order_id}/compliance-check")
+async def get_work_order_compliance_check(
+    work_order_id: int,
+    current_user: UserProxy = Depends(require_role([UserRole.MANAGER, UserRole.ADMIN]))
+):
+    """
+    Run the compliance check for a work order and return its rows split by RowType.
+
+    Uses parking.cityworks.compliance_check.run_check.check_work_order (installed on the
+    API host, not in this repo). Columns are passed through as-is, in their original order.
+    """
+    try:
+        from parking.cityworks.compliance_check.run_check import check_work_order
+    except ImportError as e:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail=f"Compliance check package is not available on this server: {e}"
+        )
+
+    try:
+        result = await run_in_threadpool(check_work_order, work_order_id)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error running compliance check: {str(e)}"
+        )
+
+    # Accept a DataFrame or a list of dicts
+    if result is None:
+        records, columns = [], []
+    elif hasattr(result, 'to_dict'):
+        columns = [str(c) for c in result.columns]
+        records = result.to_dict(orient='records')
+    else:
+        records = list(result)
+        columns = list(dict.fromkeys(k for r in records for k in r.keys()))
+
+    tree, findings = [], []
+    for rec in records:
+        row = {str(k): _json_safe(v) for k, v in rec.items()}
+        row_type = str(row.get('RowType') or '').upper()
+        if row_type == 'TREE':
+            tree.append(row)
+        elif row_type == 'FINDING':
+            findings.append(row)
+
+    return {
+        "work_order_id": work_order_id,
+        "columns": columns,
+        "tree": tree,
+        "findings": findings,
+    }
 
 
 @router.get("/assets/history")

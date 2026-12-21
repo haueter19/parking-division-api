@@ -173,6 +173,7 @@ def _json_safe(value):
     """Convert pandas/numpy/datetime values into plain JSON-friendly types."""
     if value is None:
         return None
+   
     try:
         import pandas as pd
         if pd.isna(value):          # NaN, NaT, None
@@ -222,7 +223,7 @@ async def get_work_order_compliance_check(
     else:
         records = list(result)
         columns = list(dict.fromkeys(k for r in records for k in r.keys()))
-
+    
     tree, findings = [], []
     for rec in records:
         row = {str(k): _json_safe(v) for k, v in rec.items()}
@@ -322,7 +323,7 @@ async def get_asset_work_order_history(
             ORDER BY CASE WHEN al.SourceActivityType = 'WorkOrder' THEN 0 ELSE 1 END
         ) par
         WHERE wo.DomainID = 3
-        ORDER BY FinalCloseDate DESC, wo.WorkOrderId DESC
+        ORDER BY FinalCloseDate DESC, wo.WorkOrderId DESC, wo.InitiateDate DESC
     """).bindparams(bindparam("terms", expanding=True))
 
     refreshed_sql = text("SELECT MAX(RefreshedAt) AS RefreshedAt FROM dw.SpaceLookup")

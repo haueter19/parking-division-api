@@ -65,7 +65,7 @@ async def startup_event():
     """Initialize database and ETL caches on startup"""
     init_db()
     print("Database initialized successfully")
-    
+
     # Initialize ETL lookup caches
     try:
         # Open primary and traffic DB sessions and provide them to cache initializer

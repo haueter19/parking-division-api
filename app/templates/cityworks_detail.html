@@ -1887,6 +1887,7 @@
         function ccCell(col, value) {
             if (value === null || value === undefined || value === '') return '';
             if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+            if (Array.isArray(value)) return ccEsc(value.join(', '));
             // Link work order IDs to their detail page in this app
             if (col === 'WorkOrderId' && /^\d+$/.test(String(value))) {
                 return `<a href="/cityworks/work-orders/detail?id=${encodeURIComponent(value)}">${ccEsc(value)}</a>`;

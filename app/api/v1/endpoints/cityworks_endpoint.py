@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import bindparam, text
 from typing import Optional, List
 from datetime import datetime
+import traceback
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from cityworks import CityworksSession, CityworksConfig
@@ -170,21 +171,59 @@ async def get_work_order_detail(
 
 
 def _json_safe(value):
-    """Convert pandas/numpy/datetime values into plain JSON-friendly types."""
+    """Convert pandas/numpy/datetime values (including list-like cells) into plain JSON-friendly types."""
     if value is None:
         return None
-   
+    if isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    # List-like cells (lists, tuples, sets, numpy arrays, Series) → list, converted element by element
+    if isinstance(value, (list, tuple, set)) or hasattr(value, 'tolist'):
+        seq = value.tolist() if hasattr(value, 'tolist') else list(value)
+        if isinstance(seq, list):
+            return [_json_safe(v) for v in seq]
+        value = seq                 # 0-d numpy array → its scalar
     try:
         import pandas as pd
-        if pd.isna(value):          # NaN, NaT, None
+        if pd.isna(value):          # NaN, NaT, pd.NA
             return None
     except (ImportError, TypeError, ValueError):
-        pass                        # pd.isna raises on list-like values; leave them as-is
+        pass
     if hasattr(value, 'isoformat'):
         return value.isoformat()
     if hasattr(value, 'item'):      # numpy scalar → Python scalar
-        return value.item()
-    return value
+        try:
+            return value.item()
+        except (ValueError, TypeError):
+            pass
+    if isinstance(value, float):
+        return value
+    return str(value)               # Decimal, UUID, etc.
+
+
+def _compliance_records(result):
+    """
+    Normalize check_work_order output to (columns, list of dicts).
+    Handles a DataFrame, a list of dicts, or a tuple/list/dict of DataFrames.
+    """
+    if result is None:
+        return [], []
+    if hasattr(result, 'to_dict') and hasattr(result, 'columns'):          # single DataFrame
+        return [str(c) for c in result.columns], result.to_dict(orient='records')
+    if isinstance(result, dict):
+        result = list(result.values())
+    parts = list(result)
+    if parts and all(hasattr(p, 'to_dict') and hasattr(p, 'columns') for p in parts):  # several DataFrames
+        columns, records = [], []
+        for part in parts:
+            cols, recs = _compliance_records(part)
+            columns += [c for c in cols if c not in columns]
+            records += recs
+        return columns, records
+    records = [dict(r) if not isinstance(r, dict) else r for r in parts]   # list of dicts / mappings
+    columns = list(dict.fromkeys(str(k) for r in records for k in r.keys()))
+    return columns, records
 
 
 @router.get("/work-orders/{work_order_id}/compliance-check")
@@ -214,24 +253,22 @@ async def get_work_order_compliance_check(
             detail=f"Error running compliance check: {str(e)}"
         )
 
-    # Accept a DataFrame or a list of dicts
-    if result is None:
-        records, columns = [], []
-    elif hasattr(result, 'to_dict'):
-        columns = [str(c) for c in result.columns]
-        records = result.to_dict(orient='records')
-    else:
-        records = list(result)
-        columns = list(dict.fromkeys(k for r in records for k in r.keys()))
-    
-    tree, findings = [], []
-    for rec in records:
-        row = {str(k): _json_safe(v) for k, v in rec.items()}
-        row_type = str(row.get('RowType') or '').upper()
-        if row_type == 'TREE':
-            tree.append(row)
-        elif row_type == 'FINDING':
-            findings.append(row)
+    try:
+        columns, records = _compliance_records(result)
+        tree, findings = [], []
+        for rec in records:
+            row = {str(k): _json_safe(v) for k, v in rec.items()}
+            row_type = str(row.get('RowType') or '').upper()
+            if row_type == 'TREE':
+                tree.append(row)
+            elif row_type == 'FINDING':
+                findings.append(row)
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error reading compliance check output ({type(result).__name__}): {type(e).__name__}: {e}"
+        )
 
     return {
         "work_order_id": work_order_id,

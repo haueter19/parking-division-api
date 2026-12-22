@@ -7,44 +7,45 @@ from typing import Generator
 #from app.models import database
 
 # Import your existing db_manager
-#from db_manager import ConnectionManager
-#cnxn = ConnectionManager()
+from db_manager import ConnectionManager
+cnxn = ConnectionManager()
 
 
 # Get the engine using your existing connection system
 #engine = cnxn.get_engine('PUReporting')
-server1 = 'pubworksdbprd'
-database1 = 'PUReporting'
+server1 = ''
+database1 = ''
 connection_string = (
     f"mssql+pyodbc://@{server1}/{database1}"
     "?driver=ODBC+Driver+17+for+SQL+Server"
     "&trusted_connection=yes"
 )
-engine = create_engine(connection_string)
-
+#engine = create_engine(connection_string)
+engine = cnxn.get_engine('PUReporting')  # Use the ConnectionManager to get the engine for PUReporting
 
 # Additional engine for external/secondary data sources (Traffic)
 # Use ConnectionManager to obtain the 'Traffic' engine. This allows
 # parts of the app (ETL, lookups) to open sessions against the Traffic DB.
-server2 = 'arcsde'
-database2 = 'Traffic'
+server2 = ''
+database2 = ''
 connection_string = (
     f"mssql+pyodbc://@{server2}/{database2}"
     "?driver=ODBC+Driver+17+for+SQL+Server"
     "&trusted_connection=yes"
 )
-traffic_engine = create_engine(connection_string)
+traffic_engine = cnxn.get_engine('Traffic') # create_engine(connection_string)
 
 # Connect to AIMS database using ConnectionManager
 # This is used for the Enforcement stats endpoint which queries AIMS directly.
-server3 = 'policelstn'
-database3 = 'AIMS'
-pw3 = 'fake' # Note: In production, this password should be stored securely (e.g., environment variable, secrets manager) and not hardcoded.
+server3 = ''
+database3 = ''
+user3 = ''
+pw3 = '' # Note: In production, this password should be stored securely (e.g., environment variable, secrets manager) and not hardcoded.
 connection_string = (
-    f"mssql+pyodbc://AIMS_RW:{pw3}@{server3}/{database3}"
+    f"mssql+pyodbc://{user3}:{pw3}@{server3}/{database3}"
     "?driver=ODBC+Driver+17+for+SQL+Server"
 )
-aims_engine = create_engine(connection_string)
+aims_engine = cnxn.get_engine('aims') # create_engine(connection_string)
 
 # Create session factory
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

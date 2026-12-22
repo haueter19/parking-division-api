@@ -1,10 +1,7 @@
-#from http import server
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy import MetaData, create_engine
 from sqlalchemy.orm import sessionmaker, Session
-#from sqlalchemy.engine import URL
 from typing import Generator
-#from app.models import database
 
 # Import your existing db_manager
 from db_manager import ConnectionManager
@@ -12,7 +9,6 @@ cnxn = ConnectionManager()
 
 
 # Get the engine using your existing connection system
-#engine = cnxn.get_engine('PUReporting')
 server1 = ''
 database1 = ''
 connection_string = (

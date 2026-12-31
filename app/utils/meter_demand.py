@@ -125,7 +125,7 @@ def get_sessions(db: Session, start: date, end: date) -> pd.DataFrame:
         began = time.perf_counter()
         df = pd.read_sql(
             text("""
-                SELECT *
+                SELECT *, SpaceName AS space_name, StartTime AS start, EndTime AS end
                 FROM dw.MeterSession
                 WHERE StartTime <= :range_end AND EndTime >= :range_start
             """),

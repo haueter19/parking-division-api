@@ -1,0 +1,398 @@
+{% extends "base.html" %}
+{% set current_section = "tdm" %}
+
+{% block title %}Meter Demand – Parking Division{% endblock %}
+
+{% block head_extra %}
+<!-- 2.28+ is needed to read figures serialized by the Python plotly package (6+) -->
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+    .page-content { padding: 16px 24px; }
+
+    .topbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; margin-bottom: 14px; }
+    .topbar h1 { font-size: 1.4rem; color: #1e2a3a; margin-right: auto; align-self: center; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-weight: 600; font-size: 0.8rem; color: #374151; }
+    input[type="date"], input[type="search"] {
+        padding: 7px 10px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; font-size: 0.9rem; background: #fff;
+    }
+    .btn-primary {
+        padding: 8px 18px; border: 0; border-radius: 6px; background: #2563eb; color: #fff;
+        font: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+    }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-primary:disabled { background: #9ca3af; cursor: default; }
+    :is(input, button):focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+
+    .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; height: calc(100vh - 150px); min-height: 560px; }
+    .panel { background: #fff; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.07); display: flex; flex-direction: column; min-height: 0; }
+
+    /* Segmented toggles */
+    .segmented { display: inline-flex; border: 1px solid #d1d5db; border-radius: 6px; overflow: hidden; }
+    .segmented button {
+        flex: 1; padding: 7px 14px; border: 0; border-left: 1px solid #d1d5db; background: #fff; color: #374151;
+        font: inherit; font-size: 0.85rem; cursor: pointer; white-space: nowrap;
+    }
+    .segmented button:first-child { border-left: 0; }
+    .segmented button:hover { background: #f0f5ff; }
+    .segmented button[aria-pressed="true"] { background: #2563eb; color: #fff; }
+    .segmented button:focus-visible { outline-offset: -3px; }
+    .segmented button[aria-pressed="true"]:focus-visible { outline-color: #fff; }
+
+    /* Location list */
+    .picker-head { padding: 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid #e5e7eb; }
+    .picker-count { font-size: 0.78rem; color: #6b7280; }
+    .picker-list { overflow-y: auto; flex: 1; padding-bottom: 8px; }
+    .picker-list h3 {
+        position: sticky; top: 0; background: #f9fafb; color: #4b5563; font-size: 0.75rem; font-weight: 600;
+        padding: 6px 14px; border-bottom: 1px solid #e5e7eb;
+    }
+    .picker-list button {
+        display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 14px; border: 0;
+        background: none; text-align: left; font: inherit; font-size: 0.875rem; color: #1e2a3a; cursor: pointer;
+    }
+    .picker-list button:hover { background: #f0f5ff; }
+    .picker-list button[aria-pressed="true"] { background: #dbeafe; color: #1d4ed8; font-weight: 600; }
+    .picker-list button:focus-visible { outline-offset: -2px; }
+    .picker-list button small { color: #6b7280; font-weight: 400; white-space: nowrap; }
+
+    /* Chart */
+    .chart-toolbar { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e5e7eb; }
+    .toolbar-group { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #374151; }
+    .chart-area { position: relative; flex: 1; min-height: 0; overflow: auto; }
+    #chart { height: 100%; }
+    #chart.stale { opacity: 0.35; }
+    .chart-message {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        padding: 32px; text-align: center; color: #4b5563; pointer-events: none;
+    }
+    .chart-message.error { color: #b91c1c; }
+    .status { padding: 8px 16px; border-top: 1px solid #e5e7eb; font-size: 0.8rem; color: #6b7280; }
+    .status.warn { color: #92400e; background: #fffbeb; }
+
+    @media (max-width: 860px) {
+        .layout { grid-template-columns: 1fr; height: auto; }
+        .picker { max-height: 320px; }
+        .chart-panel { height: 75vh; min-height: 480px; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<form class="topbar" id="rangeForm">
+    <h1>Meter Demand</h1>
+    <div class="field">
+        <label for="startDate">Start date</label>
+        <input type="date" id="startDate" required>
+    </div>
+    <div class="field">
+        <label for="endDate">End date</label>
+        <input type="date" id="endDate" required>
+    </div>
+    <button class="btn-primary" id="loadBtn" type="submit">Load sessions</button>
+</form>
+
+<div class="layout">
+    <section class="panel picker" aria-label="Location">
+        <div class="picker-head">
+            <div class="segmented" id="levelToggle" role="group" aria-label="Location level">
+                <button type="button" data-value="space" aria-pressed="true">Spaces</button>
+                <button type="button" data-value="block_face" aria-pressed="false">Block faces</button>
+            </div>
+            <input type="search" id="search" placeholder="Search spaces" aria-label="Search locations">
+            <span class="picker-count" id="pickerCount" role="status"></span>
+        </div>
+        <div class="picker-list" id="pickerList"></div>
+    </section>
+
+    <section class="panel chart-panel" aria-label="Chart">
+        <div class="chart-toolbar">
+            <div class="segmented" id="chartToggle" role="group" aria-label="Chart type">
+                <button type="button" data-value="heatmap" aria-pressed="true">Heatmap</button>
+                <button type="button" data-value="profile" aria-pressed="false">Profile</button>
+            </div>
+            <div class="toolbar-group">
+                <span id="byLabel">Break out by</span>
+                <div class="segmented" id="byToggle" role="group" aria-labelledby="byLabel">
+                    <button type="button" data-value="month" aria-pressed="true">Month</button>
+                    <button type="button" data-value="dayofweek" aria-pressed="true">Day of week</button>
+                    <button type="button" data-value="hour" aria-pressed="false">Hour</button>
+                </div>
+            </div>
+            <label class="toolbar-group">
+                <input type="checkbox" id="excludeHolidays" checked> Exclude city holidays
+            </label>
+        </div>
+        <div class="chart-area">
+            <div id="chart"></div>
+            <div class="chart-message" id="chartMessage" role="status"></div>
+        </div>
+        <div class="status" id="status" role="status"></div>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    const API = '/api/v1/tdm/meter-demand';
+    const $ = id => document.getElementById(id);
+    const NOUN = { space: ['space', 'spaces'], block_face: ['block face', 'block faces'] };
+
+    const state = {
+        level: 'space',
+        selected: { space: null, block_face: null },   // remembered separately for each level
+        chart: 'heatmap',
+        by: new Set(['month', 'dayofweek']),
+        loaded: null,          // summary of the sessions now loaded
+        loading: false,
+    };
+    const locations = {};      // level -> options (or a pending promise)
+    const figures = new Map(); // query string -> figure, for the loaded dates
+    let chartRequest = null;   // AbortController of the newest chart request
+
+    async function getJSON(path, params, signal) {
+        const resp = await fetch(`${API}/${path}?${new URLSearchParams(params)}`, {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('access_token')}` },
+            signal,
+        });
+        if (resp.status === 401) {
+            window.location.href = '/';
+            throw new Error('Your session has expired.');
+        }
+        const body = await resp.json().catch(() => null);
+        if (!resp.ok) {
+            const detail = body && body.detail;
+            throw new Error(typeof detail === 'string' ? detail : `The request failed (${resp.status}).`);
+        }
+        return body;
+    }
+
+    // ── Location list ──────────────────────────────────────────
+    async function showLocations() {
+        const level = state.level;
+        $('search').placeholder = `Search ${NOUN[level][1]}`;
+        if (!Array.isArray(locations[level])) {
+            $('pickerList').replaceChildren();
+            $('pickerCount').textContent = 'Loading…';
+            try {
+                locations[level] = locations[level] || getJSON('locations', { level });
+                locations[level] = await locations[level];
+            } catch (err) {
+                delete locations[level];
+                if (state.level === level) $('pickerCount').textContent = err.message;
+                return;
+            }
+        }
+        if (state.level === level) renderList();
+    }
+
+    function groupName(option) {
+        return [option.location_type || 'No location type', option.facility].filter(Boolean).join(' · ');
+    }
+
+    function renderList() {
+        const options = locations[state.level];
+        if (!Array.isArray(options)) return;
+        const term = $('search').value.trim().toLowerCase();
+        const matches = options.filter(o => !term || `${o.id} ${groupName(o)}`.toLowerCase().includes(term));
+
+        const nodes = document.createDocumentFragment();
+        let group = null;
+        for (const option of matches) {      // already sorted by the API
+            if (groupName(option) !== group) {
+                group = groupName(option);
+                const heading = document.createElement('h3');
+                heading.textContent = group;
+                nodes.append(heading);
+            }
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.id = option.id;
+            button.setAttribute('aria-pressed', option.id === state.selected[state.level]);
+            button.append(option.id);
+            if (state.level === 'block_face') {
+                const count = document.createElement('small');
+                count.textContent = `${option.space_count} ${NOUN.space[option.space_count === 1 ? 0 : 1]}`;
+                button.append(count);
+            }
+            nodes.append(button);
+        }
+        $('pickerList').replaceChildren(nodes);
+        const total = options.length.toLocaleString();
+        $('pickerCount').textContent = term
+            ? `${matches.length.toLocaleString()} of ${total} ${NOUN[state.level][1]}`
+            : `${total} ${NOUN[state.level][1]}`;
+    }
+
+    $('search').addEventListener('input', renderList);
+    $('pickerList').addEventListener('click', e => {
+        const button = e.target.closest('button');
+        if (!button) return;
+        state.selected[state.level] = button.dataset.id;
+        $('pickerList').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === button));
+        // The first pick loads the dates shown, so there is no need to find the button first
+        if (!state.loaded && !state.loading) $('rangeForm').requestSubmit();
+        else updateChart();
+    });
+
+    // ── Sessions ───────────────────────────────────────────────
+    $('rangeForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        if (state.loading) return;
+        const range = { start_date: $('startDate').value, end_date: $('endDate').value };
+
+        state.loading = true;
+        state.loaded = null;
+        figures.clear();
+        $('loadBtn').disabled = true;
+        $('loadBtn').textContent = 'Loading…';
+        updateStatus();
+        updateChart();
+        let error = null;
+        try {
+            state.loaded = await getJSON('sessions', range);
+        } catch (err) {
+            error = err;
+        }
+        state.loading = false;
+        $('loadBtn').disabled = false;
+        $('loadBtn').textContent = 'Load sessions';
+        updateStatus();
+        if (error) showMessage(error.message, true);
+        else updateChart();
+    });
+
+    function updateStatus() {
+        const el = $('status');
+        const loaded = state.loaded;
+        el.classList.remove('warn');
+        if (!loaded) {
+            el.textContent = state.loading ? 'Loading sessions…' : 'No sessions loaded.';
+            return;
+        }
+        const range = `${loaded.start_date} to ${loaded.end_date}`;
+        if ($('startDate').value !== loaded.start_date || $('endDate').value !== loaded.end_date) {
+            el.classList.add('warn');
+            el.textContent = `The chart still shows ${range}. Load sessions to use the new dates.`;
+            return;
+        }
+        let message = `${loaded.session_count.toLocaleString()} paid sessions, ${range}.`;
+        if ($('excludeHolidays').checked) {
+            message += loaded.holidays.length
+                ? ` Holidays excluded: ${loaded.holidays.map(h => `${h.name} (${h.date})`).join(', ')}.`
+                : ' No city holidays in this range.';
+        }
+        el.textContent = message;
+    }
+    $('startDate').addEventListener('input', updateStatus);
+    $('endDate').addEventListener('input', updateStatus);
+
+    // ── Chart ──────────────────────────────────────────────────
+    function showMessage(message, isError = false) {
+        $('chartMessage').textContent = message;
+        $('chartMessage').classList.toggle('error', isError);
+        if (isError || !message) $('chart').classList.remove('stale');
+        if (isError) Plotly.purge('chart');
+    }
+
+    async function updateChart() {
+        if (chartRequest) chartRequest.abort();
+        chartRequest = null;
+
+        const location = state.selected[state.level];
+        if (state.loading) {
+            $('chart').classList.add('stale');
+            showMessage('Loading paid sessions. Long date ranges can take a little while.');
+            return;
+        }
+        if (!location || !state.loaded) {
+            Plotly.purge('chart');
+            showMessage(`Select a ${NOUN[state.level][0]} to see its demand.`);
+            return;
+        }
+
+        const params = [
+            ['level', state.level], ['location', location], ['chart', state.chart],
+            ['start_date', state.loaded.start_date], ['end_date', state.loaded.end_date],
+            ['exclude_holidays', $('excludeHolidays').checked],
+            ...['month', 'dayofweek', 'hour'].filter(p => state.by.has(p)).map(p => ['by', p]),
+        ];
+        const key = new URLSearchParams(params).toString();
+        let figure = figures.get(key);
+        if (!figure) {
+            const request = chartRequest = new AbortController();
+            $('chart').classList.add('stale');
+            showMessage('Building chart…');
+            try {
+                figure = await getJSON('chart', params, request.signal);
+            } catch (err) {
+                if (chartRequest === request) showMessage(err.message, true);
+                return;
+            }
+            if (chartRequest !== request) return;   // a newer choice replaced this one
+            figures.set(key, figure);
+        }
+        showMessage('');
+        await drawFigure(figure);
+    }
+
+    function drawFigure(figure) {
+        // Fill the panel, unless the figure asks to be taller (then the panel scrolls)
+        const layout = { ...figure.layout, autosize: true };
+        delete layout.width;
+        const available = document.querySelector('.chart-area').clientHeight;
+        if (!(layout.height > available)) delete layout.height;
+        $('chart').style.height = layout.height ? `${layout.height}px` : '';
+        return Plotly.react('chart', figure.data, layout, { responsive: true, displaylogo: false });
+    }
+
+    // ── Toggles ────────────────────────────────────────────────
+    function press(group, value) {
+        group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.value === value));
+    }
+
+    $('levelToggle').addEventListener('click', e => {
+        const value = e.target.dataset.value;
+        if (!value || value === state.level) return;
+        state.level = value;
+        press($('levelToggle'), value);
+        $('search').value = '';
+        showLocations();
+        updateChart();
+    });
+
+    $('chartToggle').addEventListener('click', e => {
+        const value = e.target.dataset.value;
+        if (!value || value === state.chart) return;
+        state.chart = value;
+        press($('chartToggle'), value);
+        updateChart();
+    });
+
+    $('byToggle').addEventListener('click', e => {
+        const value = e.target.dataset.value;
+        if (!value) return;
+        if (!state.by.has(value)) state.by.add(value);
+        else if (state.by.size > 1) state.by.delete(value);   // at least one stays on
+        else return;
+        e.target.setAttribute('aria-pressed', state.by.has(value));
+        updateChart();
+    });
+
+    $('excludeHolidays').addEventListener('change', () => { updateStatus(); updateChart(); });
+
+    // ── Start: the 30 days ending yesterday ────────────────────
+    function isoDaysAgo(days) {
+        const d = new Date();
+        d.setDate(d.getDate() - days);
+        return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+    }
+    $('startDate').value = isoDaysAgo(30);
+    $('endDate').value = isoDaysAgo(1);
+    updateStatus();
+    updateChart();
+    showLocations();
+})();
+</script>
+{% endblock %}

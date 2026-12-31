@@ -235,7 +235,11 @@
 
         <!-- TDM -->
         <div class="nav-item {% if current_section == 'tdm' %}active{% endif %} nav-section-tdm hidden" data-roles="tdm,manager,admin">
-            <a href="/tdm">TDM</a>
+            <span>TDM</span>
+            <div class="nav-dropdown">
+                <a class="dropdown-section-link" href="/tdm">TDM Overview</a>
+                <a href="/tdm/meter-demand">Meter Demand</a>
+            </div>
         </div>
 
         <!-- Analytics -->

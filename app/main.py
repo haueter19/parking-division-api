@@ -231,6 +231,11 @@ async def tdm_landing_page(request: Request):
     """TDM section landing page"""
     return templates.TemplateResponse(name="tdm_landing.html", context={"request": request})
 
+@app.get("/tdm/meter-demand", response_class=HTMLResponse)
+async def tdm_meter_demand_page(request: Request):
+    """Paid meter demand by space or block face"""
+    return templates.TemplateResponse(name="meter_demand.html", context={"request": request})
+
 
 # ── Data & Analytics Section ─────────────────────────────────────────────────
 

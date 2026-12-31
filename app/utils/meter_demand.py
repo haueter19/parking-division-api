@@ -113,7 +113,7 @@ def _range_bounds(start: date, end: date) -> tuple[datetime, datetime]:
 
 def get_meters(db: Session) -> pd.DataFrame:
     return _meters_cache.get_or_build(
-        "meters", lambda: pd.read_sql(text("SELECT * FROM dw.MeterSpace"), db.connection())
+        "meters", lambda: pd.read_sql(text("SELECT *, SpaceName AS space_name FROM dw.MeterSpace"), db.connection())
     )
 
 

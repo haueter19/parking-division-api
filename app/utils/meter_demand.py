@@ -34,7 +34,7 @@ LEVELS = {
     "block_face": ("BlockFaceID", "BlockFaceID"),
 }
 # Order matters: it is the order the parts are passed to profile(by=...)
-DATE_PARTS = ("month", "dayofweek", "hour")
+DATE_PARTS = ("month", "dayofweek", "iso_week")
 
 CACHE_TTL_SECONDS = 60 * 60
 

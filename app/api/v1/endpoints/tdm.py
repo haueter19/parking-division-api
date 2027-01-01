@@ -27,7 +27,7 @@ router = APIRouter(prefix="/tdm", tags=["tdm"])
 MAX_RANGE_DAYS = 366
 
 Level = Literal["space", "block_face"]
-DatePart = Literal["month", "dayofweek", "hour"]
+DatePart = Literal["month", "dayofweek", "iso_week"]
 
 tdm_user = require_role([UserRole.TDM, UserRole.MANAGER, UserRole.ADMIN])
 
